@@ -17,7 +17,7 @@ This repository is being established for a research-driven implementation. The p
 
 *FairCache: Demystifying Cache-Induced Unfairness in Multi-Tenant Large Language Model Serving.*
 
-A complete bibliographic citation and links will be added after the paper metadata has been verified.
+Zhuoyan Bai, Bin Gao, Fei Xu, Hanyu Zhao, Zhi Zhou, and Weng-Fai Wong. “FairCache: Demystifying Cache-Induced Unfairness in Multi-Tenant Large Language Model Serving.” *IEEE Transactions on Parallel and Distributed Systems*, 37(11), 2390–2406, 2026. DOI: [10.1109/TPDS.2026.3729988](https://doi.org/10.1109/TPDS.2026.3729988).
 
 ## Repository structure
 
