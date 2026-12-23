@@ -53,46 +53,46 @@ The scheduler and cache manager are logically independent. They interact only th
 ### 4.1 Request resource cost (CPI)
 
 For request r:
-- (TP_r): prefill tokens presented by the request.
-- (TC_r): tokens served from cache.
-- (TD_r): generated decode tokens.
-- (TP_r-TC_r): uncached prefill tokens.
+- $TP_r$: prefill tokens presented by the request.
+- $TC_r$: tokens served from cache.
+- $TD_r$: generated decode tokens.
+- $TP_r-TC_r$: uncached prefill tokens.
 
-[
+$$
 CPI(r)=\alpha(TP_r-TC_r)+\beta TD_r+\gamma TC_r
-]
+$$
 
-- \(\alpha\): measured per-token GPU prefill cost.
-- \(\beta\): measured per-token GPU decode cost.
-- \(\gamma\): measured per-token KV transfer cost.
+- $\alpha$: measured per-token GPU prefill cost.
+- $\beta$: measured per-token GPU decode cost.
+- $\gamma$: measured per-token KV transfer cost.
 
 Coefficients are specific to the model, precision, hardware, serving stack, and measurement conditions. Published paper ratios are comparison points, never universal constants. Each experiment MUST use a frozen coefficient set with recorded provenance. The three components MUST be measured and reported separately before normalization into CPI units.
 
-Base CPI includes KV-transfer cost for cache-hit tokens. Shared-prefix attribution is an additional prefill-cost redistribution; it MUST NOT be approximated by changing cache-hit tokens into misses or removing the \(\gamma TC_r\) term.
+Base CPI includes KV-transfer cost for cache-hit tokens. Shared-prefix attribution is an additional prefill-cost redistribution; it MUST NOT be approximated by changing cache-hit tokens into misses or removing the $\gamma·TC_r$ term.
 
 ### 4.2 Shared-prefix attribution
 
 For a cached prefix p:
-- (P(p)): original prefill cost of the prefix.
-- (U_p): current beneficiary set.
-- (k=|U_p|): beneficiary count.
+- $P(p)$: original prefill cost of the prefix.
+- $U_p$: current beneficiary set.
+- $k=|U_p|$: beneficiary count.
 
-Target share per beneficiary is (P(p)/k). When a new beneficiary joins, each existing beneficiary receives credit:
+Target share per beneficiary is $P(p)/k$. When a new beneficiary joins, each existing beneficiary receives credit:
 
-[
+$$
 \Delta D_u=P(p)/k-P(p)/(k+1)
-]
+$$
 
-The new beneficiary is charged (P(p)/(k+1)). The creator is not charged again at the sharing event because its original prefill work is already in its base CPI. Across beneficiaries, attribution MUST conserve the original prefill cost.
+The new beneficiary is charged $P(p)/(k+1)$. The creator is not charged again at the sharing event because its original prefill work is already in its base CPI. Across beneficiaries, attribution MUST conserve the original prefill cost.
 
-Credits prevent historical cumulative CPI from decreasing. At request settlement, with base request cost plus applicable attribution charges (CPI(r)) and available credit (D_u):
+Credits prevent historical cumulative CPI from decreasing. At request settlement, with base request cost plus applicable attribution charges $CPI(r)$ and available credit $D_u$:
 
-[
+$$
 CPI_u' = CPI_u + \max(0,CPI(r)-D_u)
-]
-[
+$$
+$$
 D_u' = \max(0,D_u-CPI(r))
-]
+$$
 
 Multiple newly shared prefixes contribute independent events whose charges/credits are aggregated without double counting. Attribution events are immutable and idempotently settled exactly once.
 
@@ -100,15 +100,15 @@ Multiple newly shared prefixes contribute independent events whose charges/credi
 
 At each scheduling decision, select the active tenant with minimum cumulative credit-adjusted CPI:
 
-[
+$$
 u^*=\arg\min_{u\in A} CPI_u
-]
+$$
 
 Ties MUST be broken deterministically by tenant identifier. A joining/rejoining tenant is synchronized according to the paper:
 
-[
+$$
 CPI_u=\max(CPI_u^{last},\min_{v\in A}CPI_v)
-]
+$$
 
 A returning tenant retains its history. The active-set baseline is monotonic and persists when the active set becomes empty (initially zero). The scheduler MUST be work-conserving when eligible work and resources exist.
 
@@ -118,31 +118,31 @@ The paper's fairness guarantee is in CPI service units, not equal latency, reque
 
 A physical cache block has a unique residency generation and a beneficiary set. Each beneficiary receives an equal share of its physical footprint:
 
-[
+$$
 Footprint_u(b)=Size(b)/|U_b|
-]
+$$
 
 The sum of all beneficiary shares for a resident block MUST equal its physical size. Summed tenant footprints MUST equal total physical resident occupancy.
 
 For workload class c, the baseline exponential survival model is:
 
-[
+$$
 P_c(t)=e^{-\lambda_c t}
-]
+$$
 
 The reuse model is fitted from observed inter-access intervals, pooled by explicit workload class. All logical block demands count as observations, regardless of hit or miss. Baseline estimator uses completed intervals and reciprocal empirical mean. Censoring-aware exponential MLE is a separately reported extension. Train/validation/test splits are chronological. Model versions are immutable during an experiment.
 
 Exclusive block value:
-[
+$$
 VALUE(x)=P_u(t_{idle}(x))
-]
+$$
 
 Shared block value:
-[
+$$
 VALUE(p)=\sum_{u\in U_p}P_u(t_{idle}(p))
-]
+$$
 
-**Approved shared-block cold rule:** a shared block is cold only if every beneficiary's individual reuse probability is below \(\delta\). This keeps \(\delta\) a probability threshold. **Victim ranking remains aggregate:** use the sum of beneficiary probabilities. Cold eligibility and victim ranking are distinct tests.
+**Approved shared-block cold rule:** a shared block is cold only if every beneficiary's individual reuse probability is below $\delta$. This keeps $\delta$ a probability threshold. **Victim ranking remains aggregate:** use the sum of beneficiary probabilities. Cold eligibility and victim ranking are distinct tests.
 
 Cold-first eviction is global. If at least one eligible cold block exists, choose the globally minimum aggregate-value cold block. Only when no cold block remains may fairness eviction run: select the active/eligible tenant with the exact maximum effective cache footprint, then choose the minimum aggregate-value eligible resident block belonging to that tenant. No near-equality tolerance is permitted. Recompute footprints after each eviction. Exact ties use deterministic stable tie-breaks. If the maximum-footprint tenant has no eligible victim, do not erase its ledger or silently select a lower-footprint tenant; use explicit progress handling defined by the implementation specification.
 
@@ -185,65 +185,65 @@ Every framework component MUST live in a focused module with explicit interfaces
 
 ```
 FairCache/
-  README.md
-  DOCUMENTATION.md
-  IMPLEMENTATION.md
-  LICENSE
-  pyproject.toml
-  configs/
-    defaults/
-      scheduler.yaml
-      cpi.yaml
-      attribution.yaml
-      cache.yaml
-      reuse_models.yaml
-      workloads.yaml
-      simulator.yaml
-      serving.yaml
-      experiments.yaml
-    hardware/
-      example-x86_64-cpu.yaml
-      example-nvidia.yaml
-  schemas/
-    *.schema.json
-  scripts/
-    setup.sh
-    validate_environment.py
-    run_simulation.py
-    run_serving.py
-    run_experiment.py
-  src/faircache/
-    config/
-    common/
-    scheduler/
-    accounting/
-    attribution/
-    reuse/
-    cache/
-      metadata/
-      retrieval/
-      admission/
-      eviction/
-    simulator/
-    serving/
-      adapters/
-      integrations/
-    workloads/
-    experiments/
-    metrics/
-    reporting/
-  tests/
-    unit/
-    property/
-    concurrency/
-    integration/
-    simulator/
-    serving/
-  docs/
-    architecture/
-    decisions/
-    experiments/
-  examples/
+	README.md
+	DOCUMENTATION.md
+	IMPLEMENTATION.md
+	LICENSE
+	pyproject.toml
+	configs/
+		defaults/
+			scheduler.yaml
+			cpi.yaml
+			attribution.yaml
+			cache.yaml
+			reuse_models.yaml
+			workloads.yaml
+			simulator.yaml
+			serving.yaml
+			experiments.yaml
+		hardware/
+			example-x86_64-cpu.yaml
+			example-nvidia.yaml
+	schemas/
+		*.schema.json
+	scripts/
+		setup.sh
+		validate_environment.py
+		run_simulation.py
+		run_serving.py
+		run_experiment.py
+	src/faircache/
+		config/
+		common/
+		scheduler/
+		accounting/
+		attribution/
+		reuse/
+		cache/
+		metadata/
+		retrieval/
+		admission/
+		eviction/
+		simulator/
+		serving/
+		adapters/
+		integrations/
+		workloads/
+		experiments/
+		metrics/
+		reporting/
+	tests/
+		unit/
+		property/
+		concurrency/
+		integration/
+		simulator/
+		serving/
+	docs/
+		architecture/
+		decisions/
+		experiments/
+	examples/
 ```
 
 This is a logical target structure; the implementation phase may refine names while preserving boundaries and responsibilities. Each package must have a narrow purpose, typed public interfaces, explicit ownership of mutable state, and unit tests.
@@ -393,3 +393,131 @@ The implementation must follow the paper and approved decisions, not these behav
 ## 14. Change control
 
 These documents are the implementation contract. A code change that conflicts with an invariant, approved decision, or documented interface requires a documented proposal and explicit project-owner approval before merging. Any intentional deviation must include: requirement affected, reason, alternatives considered, semantic impact, tests, and effect on paper-reproduction claims.
+
+## 15. Completeness audit addendum — formal guarantees, lifecycle, and evaluation reference
+
+This section supplements the core design with research details that must remain visible during implementation. It does not supersede the preceding normative rules.
+
+### 15.1 Beneficiary lifetime is the resident-block lifetime
+
+Beneficiary membership is per physical cached key/block, not a single global set for an entire prompt. The same logical prefix may have different beneficiary sets across its chunks.
+
+On first insertion, the creator is the initial beneficiary. On a successful use by a new tenant, that tenant is added to the block's beneficiary set and all fractional footprint shares are redistributed. Repeated use by an existing beneficiary updates only that beneficiary's recency.
+
+**Membership persists until that physical block is evicted.** Request completion, tenant idleness, cancellation after successful use, or a temporary absence of active requests does not remove the beneficiary. Reinserted content after eviction is a new residency generation with a fresh beneficiary set; historical attribution events from the old generation remain immutable.
+
+This follows Algorithm 1's per-key consumer set updates and absence of a request-completion removal operation. Do not implement inactivity-based or request-scoped beneficiary deletion.
+
+### 15.2 Exact fairness guarantee and assumptions
+
+The scheduler's paper guarantee is:
+
+$$
+|CPI_u(t)-CPI_v(t)|\le C_{\max}
+$$
+
+for active tenants under the paper's model. Its assumptions must be made explicit in tests and experiment reports:
+
+- Every request has bounded positive CPI: $$0<C_{\min}\le CPI(r)\le C_{\max}<\infty$$.
+- The scheduler is work-conserving whenever pending eligible work and resources exist.
+- Ties are resolved deterministically.
+- The scheduler's accounting corresponds to the service actually dispatched; unaccounted in-flight work must not create unbounded overshoot.
+
+The bound is in credit-adjusted CPI service units. It is not a bound on latency, token throughput, request count, or wall-clock waiting time. If the implementation uses internal incremental execution steps, it must preserve the request-level CPI total; a finer-grained fairness claim requires a separate proof or must be labelled an engineering extension.
+
+### 15.3 Cache fairness theorem and its scope
+
+The cache-side theorem is narrower than a general claim of equal cache allocation. During the fairness-based eviction phase—after no eligible cold block remains—each eviction targets a tenant with maximum effective cache footprint. It does not guarantee equal footprints, minimum per-tenant reservations, equal cache hit rates, or fairness while cold-first reclamation is active.
+
+The paper's cache allocation/Pareto-efficiency argument assumes fixed-size indivisible blocks and its stated block-feasibility/saturation conditions. The stated properties include:
+1. All active demand can be admitted when total active demand fits in cache.
+2. Cold blocks whose reclamation admits pending active demand are eventually reclaimed.
+3. After cold blocks are reclaimed and the cache is block-saturated, no feasible allocation can weakly increase every tenant's effective footprint and strictly increase at least one.
+
+The cold-first utility argument (Lemma 4) assumes each candidate block has the same positive modeled benefit on a cache hit. Do not generalize this lemma to arbitrary heterogeneous per-block benefits without additional analysis.
+
+A shared physical block is evicted once. Its current physical size is subtracted fractionally from every beneficiary exactly once. Recompute effective footprints after each eviction.
+
+### 15.4 Shared coldness decision: preserve the paper ambiguity
+
+The paper explicitly defines shared-block aggregate value as the sum of beneficiary probabilities, but does not unambiguously specify whether the shared-block cold predicate compares that sum to delta or requires each beneficiary's individual probability to be below delta.
+
+The project has explicitly approved the latter:
+
+$$
+ISCOLD(p)\iff \forall u\in U_p:\ P_u(t_{idle}(p))<\delta
+$$
+
+Victim ranking remains based on aggregate shared-block value:
+
+$$
+VALUE(p)=\sum_{u\in U_p}P_u(t_{idle}(p))
+$$
+
+This is a deliberate project resolution of an underspecified paper rule. It is not to be described as an explicit paper equation. Delta remains an individual probability threshold in (0,1).
+
+### 15.5 Fractional arithmetic and physical versus logical units
+
+The paper's equations assume exact fractional shares. Implementation MUST avoid independent rounding that creates or loses cache bytes or attribution cost. Choose and document a conservation-preserving numeric representation (e.g. integer base units plus deterministic residual assignment, rational values, or canonical totals with derived shares).
+
+Keep three units separate:
+- **Physical cache footprint:** full allocated fixed-size block bytes. A partially filled final chunk still consumes one full physical block when the backend allocates a full slot.
+- **Logical token span:** valid tokens represented by the block.
+- **Attribution cost basis:** actual original prefill work represented by that chunk; do not charge padded/nonexistent tokens in a partial final chunk.
+
+Tests must verify conservation in the chosen canonical units.
+
+### 15.6 Reuse observation and model protocol
+
+The paper records inter-access gaps for prefix blocks and fits per-workload-class survival models. It does not fully define whether an access means lookup, completed transfer, or model consumption, nor the aggregation/censoring/bootstrap protocol.
+
+The project has chosen a successful model-level use event as the observation boundary. Every logical block demand counts as an observation, whether it was a hit or miss. Completed intervals feed the baseline reciprocal-mean exponential estimator; censoring-aware MLE remains a separately named extension. Model versions remain immutable for each experiment. All elapsed-time calculations use a monotonic clock.
+
+For each beneficiary, preserve its own workload class, model version, and last-successful-use timestamp. Shared VALUE sums independent beneficiary probabilities. Never attach one lambda to the physical block and apply it to every beneficiary.
+
+### 15.7 CPI profiling protocol
+
+Profile alpha, beta, and gamma independently on the selected model, precision, hardware, serving stack, and cache-transfer path:
+- Prefill: marginal GPU time per newly computed prompt token.
+- Decode: marginal GPU time per generated token under representative active-batch conditions.
+- KV transfer: marginal transfer time per reused token, or equivalent bytes/token divided by measured sustained effective bandwidth.
+
+Use warm-up, repeated controlled measurements, robust per-token estimates, raw sample retention, and uncertainty reporting. Validate the estimates against real serving-step telemetry and representative prompt/cache-hit patterns. Freeze the coefficients for each run. Uniform rescaling of all coefficients preserves CPI ordering; relative coefficient ratios affect scheduling decisions. The paper's Mistral-7B/A10 ratio (approximately 1:10.71:0.07) is a paper reference point, not a default.
+
+### 15.8 Paper evaluation reference matrix
+
+The following are paper reference scenarios, not mandatory hardware settings or claims that the local project can exactly reproduce them. Store each as an experiment profile with source/provenance and label any missing parameters as project-defined.
+
+| Paper evaluation | Reference setup / reported facts | Project reproduction note |
+|---|---|---|
+| Main serving testbed | Four NVIDIA A10 GPUs (24 GB each), Mistral-7B-Instruct-v0.2; cache capacities 40–120 GB | Local single-GPU serving is a different validation tier |
+| Baselines | dynaCC (vLLM/LMCache infrastructure, LRU + FCFS) and VTC-CC (virtual-token fairness, extended with dynaCC cache) | Implement baseline semantics separately and document deviations |
+| Cache-only non-backlogged | Five tenants, 120 GB cache, tiered demands and varying request rates | Preserve the non-backlogged condition and report all demand/rate settings |
+| Heterogeneous locality | 100 tenants; aggregate demand 230 GB against 120 GB cache in a weak-temporal-locality case | Simulator scale scenario |
+| Delta trade-off | Three tenants, 40 GB demand each, 60 GB total cache; compare delta values 0.02/0.05/0.10 and LRU using Gini | Sweep threshold and report both fairness and utilization |
+| Shared-prefix fairness | Three tenants, common system prompt about 5,000 tokens; compare VTC-CC and FairCache | Exact prompt, request rates, generation lengths, and repetitions are not fully specified |
+| Reuse-model validation | More than 34 million Qwen-Bailian KV access records; four classes (To-B, Thinking, Coder, To-C Chat); Exponential, Weibull, Log-Normal; delta=0.05 | Trace and complete label/split protocol unavailable; do not claim exact reproduction |
+| Runtime overhead | 256-token KV blocks; tenant selection about 5 μs at N=100; tenant-state update about 85 μs at N=100; hit update about 28 μs at N=50/C=500 GB; miss eviction up to about 95 μs | Rebenchmark on local hardware; paper microbenchmark details are incomplete |
+| Cross-platform/ablation | Qwen2.5-13B on one NVIDIA H20, 200 GB cache; alpha:beta:gamma about 1:7.50:0.054; compare full FairCache with CPI+LRU | Separate paper setup, not the primary A10 experiment |
+
+The paper's trace contains four workload classes and reports mean cold-classification accuracy of 91.9% for Exponential and Weibull, and 88.8% for Log-Normal at delta=0.05. Per-class results and missing trace-label details are recorded in the experiment specification. Accuracy must not be compared without stating the prediction horizon, censoring, split, and shared-block label semantics.
+
+### 15.9 Reference prototype facts that affect implementation choices
+
+The inspected reference is a tightly coupled monorepo with modified vLLM 0.6.2, LMCache, and lmcache-vllm trees; its README describes Python >=3.10 and CUDA-enabled PyTorch, while LMCache build metadata pins Torch 2.4.0. It is not a general-purpose adapter for arbitrary current vLLM versions.
+
+The reference:
+- Uses exact contiguous chunk-prefix hashing and key namespaces including model/KV format/parallel worker identity; separate TP ranks have separate cache key namespaces.
+- Uses fixed-size local pool chunks; partial final logical chunks may reserve a full physical slot.
+- Has fixed API/chat lambda constants rather than empirical per-class fitters, infers request type from request-ID prefixes, stores one lambda per block, and uses wall-clock timestamps.
+- Does not expose the inspected FairCache lambda/delta settings through the general LMCache engine config; the fair evictor threshold is a constructor default.
+- Separates retrieval, attribution snapshot, and beneficiary update into lock scopes, creating an interleaving risk.
+- Has a per-client heap stale-priority validation defect, duplicate beneficiary-footprint decrement on eviction, non-transactional allocation/replacement failure behavior, and a maximum-footprint no-victim fallback that can discard tenant footprint state.
+- Uses an instantiated local pool whose allocation exhaustion raises an exception; the backend's None allocation rollback path is not the normal behavior for those pool classes.
+- Uses request-ID inference and ambient ContextVars in the adapter path; explicit metadata and safe context propagation are required in this project.
+
+These are audit findings at the inspected source revision, not requirements. The paper and the approved project decisions remain authoritative.
+
+### 15.10 Portability clarification
+
+The framework's architecture target is x86-64, not one CPU/GPU model. The **policy core and simulator** should be OS-portable across supported x86-64 environments wherever the Python/runtime dependencies permit. The **initial physical serving integration and setup script** are Linux-first because the selected inference-engine/KV-cache integration is Linux-oriented. Windows users may use WSL2 for that serving path. Do not claim native serving support on every x86-64 operating system until it is tested. Accelerator backends are optional capabilities; CPU-only simulation must remain independent of them.
