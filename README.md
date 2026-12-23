@@ -160,6 +160,23 @@ FairCache/
 
 Before changing implementation behavior, consult both normative documents. Any change that affects an invariant, algorithm, configuration contract, or approved design decision must be proposed and explicitly reviewed. Intentional deviations must include rationale, alternatives, semantic impact, tests, and impact on paper-reproduction claims.
 
+
+## User-configurable LLM models
+
+The framework is designed to let each user select a model appropriate for their own hardware. Model selection is configured through a model manifest/profile; users do not edit the setup script or source code to change download URLs.
+
+Supported source types are planned to include Hugging Face repositories with pinned revisions, direct HTTPS artifact URLs with integrity checks, and existing local model directories. Model artifacts live under a configurable artifact root (default `artifacts/models/`, which can be placed on a separate disk). Model weights are not committed to Git.
+
+The setup workflow will keep three things separate:
+- model profile (requested source, revision, tokenizer, precision and context settings);
+- verified local model artifact;
+- CPI calibration profile measured for the exact model artifact, serving stack, precision, hardware and KV-transfer path.
+
+Changing a model or calibration-relevant serving/hardware setting requires a matching calibration profile or a new calibration run. The framework must not silently reuse coefficients from a different model or machine.
+
+Simulation and core-only installation do not require or download an LLM. Model downloads are explicit opt-in operations. Downloads must support integrity verification, safe staging, resumability where available, license/access requirements, and credential redaction. Remote model code is disabled by default. See the model configuration and artifact lifecycle requirements in DOCUMENTATION.md and IMPLEMENTATION.md.
+
+
 ## License
 
 This project is licensed under the MIT License. See [LICENSE](LICENSE).

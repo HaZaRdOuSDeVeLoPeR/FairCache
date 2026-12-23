@@ -611,3 +611,106 @@ Baselines must be semantically described. dynaCC corresponds to FCFS + LRU in th
 ### 19.12 Portability boundary
 
 The x86-64 target applies to the framework, not to a promise that every serving engine works on every OS. Policy core and simulator should be portable across supported x86-64 OS/runtime environments. Initial physical serving integration and setup are Linux-first due to the serving/KV integration. Windows users may use WSL2 for this serving path. Native serving support on other operating systems must be tested before being claimed. CPU-only simulation must not import Torch, CUDA, or vLLM.
+
+
+## 20. User-configurable model profiles and artifact manager
+
+Model selection is external configuration. The setup script itself must remain generic. Users change a model manifest/profile; they do not edit Python source or shell-script URLs.
+
+### 20.1 Required configuration and modules
+
+Add:
+- `configs/defaults/model.yaml`
+- `schemas/model.schema.json`
+- optional `configs/models/*.yaml` named user-selectable profiles;
+- configurable artifact root (default workspace `artifacts/`, overridable to another filesystem);
+- `src/faircache/models/` with separate modules for manifest/schema models, source providers, download manager, integrity verification, artifact registry, metadata inspection, and hardware-fit validation;
+- `scripts/validate_model.py` and explicit model download/resolve CLI operation.
+
+Do not combine the artifact manager with the serving adapter. The artifact manager resolves files and metadata; the serving adapter loads a validated artifact using a supported engine.
+
+### 20.2 Manifest contract
+
+A model manifest must specify:
+- profile ID/name;
+- source provider type: `huggingface`, `http`, or `local`;
+- repository identifier or HTTPS URL or local path;
+- immutable revision/commit when supported;
+- tokenizer repository/revision if separate;
+- expected checksums or source file manifest when available;
+- artifact root/destination;
+- model architecture and backend constraints (detected/validated, not blindly trusted);
+- dtype/quantization request;
+- max context length;
+- trust-remote-code opt-in (false by default);
+- download policy and secret reference (never secret value);
+- license/access requirements.
+
+Schema must reject unknown keys, invalid paths/URLs, unsupported source/provider combinations, and invalid precision/context values. Do not place credentials in YAML or manifests.
+
+### 20.3 Artifact resolution transaction
+
+For a selected profile:
+1. Parse and validate configuration.
+2. Resolve source identity and immutable revision.
+3. Check existing artifact registry for exact identity and integrity match.
+4. Check disk capacity with configurable safety margin.
+5. Download into a temporary staging location, supporting resume where provider allows.
+6. Verify checksums/file manifest and safe archive paths.
+7. Inspect model config, tokenizer, tensor format, and architecture.
+8. Validate selected serving backend compatibility.
+9. Atomically promote staging to the final artifact path and write immutable artifact metadata.
+10. Mark artifact READY only after all required validation passes.
+
+On failure, leave any previously READY artifact untouched; clean or retain incomplete staging according to a configurable cleanup policy. A partial download must never be treated as usable. Existing local model paths are validated in place and are not modified.
+
+Direct URL downloads default to HTTPS. HTTP requires an explicit insecure override. Do not execute downloaded code during setup. Remote model code is disabled by default; opt-in must be explicit and visible. Honor licenses and gated-repository access. Protect extraction against path traversal, symlink escape, decompression bombs, and archive overwrite outside staging. Never log tokens, credentials, or signed URL secrets.
+
+### 20.4 Provider behavior
+
+- Hugging Face provider uses pinned repository revision and standard snapshot/cache semantics; record resolved commit and files.
+- HTTP provider supports explicit file or manifest-described multi-file downloads, range/resume where server supports it, checksums, retries/backoff from config, and safe staging.
+- Local provider validates a directory and metadata without copying unless staging is explicitly configured.
+- Unsupported formats, providers, or backend architectures fail clearly. Never guess a load path.
+
+### 20.5 Hardware-fit validation
+
+Read model metadata to estimate parameter memory and KV-cache requirements for selected precision/context length, then compare with detected available VRAM/RAM and configured headroom. Estimates are warnings/early rejection aids, not proof of loadability. Run a bounded model-load smoke test when explicitly requested. Never silently switch model, precision, context length, or device to make it fit. Record actual load result and detected hardware.
+
+### 20.6 Calibration identity and invalidation
+
+A CPI calibration profile key must include at least:
+- resolved model artifact ID and immutable revision;
+- tokenizer identity/revision;
+- precision/quantization;
+- serving engine and exact version/build;
+- hardware/device identity and relevant runtime/driver versions;
+- batch/serving profile affecting measured cost;
+- KV transfer backend and path.
+
+Alpha, beta, and gamma must be calibrated or explicitly supplied for this exact identity. If any key component changes, do not silently reuse the old calibration. Mark it incompatible/stale and require recalibration or an explicitly declared synthetic profile. Persist raw samples, fitting method, uncertainty, validation metrics, timestamp, and profile hash.
+
+### 20.7 Simulator and installation isolation
+
+- Core-only and simulator installation must not install serving-only dependencies or download model weights.
+- Simulation accepts synthetic resource/CPI profiles or imported measured profiles and must run without model artifacts/tokenizer/GPU.
+- Model download is opt-in, not an implicit side effect of installing the framework.
+- Serving setup must explicitly receive a model config/profile; model selection must not be hardcoded in source or setup scripts.
+
+### 20.8 Required model/artifact tests
+
+Add tests for:
+- strict schema validation and provider-specific config;
+- immutable revision resolution;
+- exact artifact reuse versus mismatch;
+- interrupted/resumed download and checksum failure;
+- atomic promotion and preservation of prior READY artifact;
+- insufficient disk space;
+- unsafe archive/path/symlink rejection;
+- credential redaction and no secret persistence;
+- gated/license acceptance behavior;
+- local directory validation without mutation;
+- backend/architecture incompatibility;
+- VRAM/RAM fit estimate and headroom;
+- calibration invalidation on every identity change;
+- core/simulator path never invoking model download or importing serving dependencies.

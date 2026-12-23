@@ -521,3 +521,97 @@ These are audit findings at the inspected source revision, not requirements. The
 ### 15.10 Portability clarification
 
 The framework's architecture target is x86-64, not one CPU/GPU model. The **policy core and simulator** should be OS-portable across supported x86-64 environments wherever the Python/runtime dependencies permit. The **initial physical serving integration and setup script** are Linux-first because the selected inference-engine/KV-cache integration is Linux-oriented. Windows users may use WSL2 for that serving path. Do not claim native serving support on every x86-64 operating system until it is tested. Accelerator backends are optional capabilities; CPU-only simulation must remain independent of them.
+
+
+## 16. User-configurable model selection and artifact lifecycle
+
+Model choice is a first-class user configuration, not a setup-script source-code edit. The setup/experiment tools consume a dedicated model manifest. Users may select a model appropriate to their available VRAM, RAM, storage, and serving backend.
+
+### 16.1 Model manifest
+
+Add `configs/defaults/model.yaml` and a corresponding strict schema. A selected model profile may override the default manifest. The manifest must describe:
+- stable local profile name;
+- source type: Hugging Face repository, direct artifact URL, or existing local directory;
+- repository/model identifier or URL;
+- immutable revision/commit where the source supports it;
+- optional expected checksum/manifest and license/acceptance requirements;
+- artifact destination relative to the configured artifact root;
+- tokenizer identity/revision if separate;
+- serving architecture metadata and any required backend capabilities;
+- requested precision/quantization and serving load options;
+- context length and other model limits;
+- download/cache policy and optional authentication reference (never the secret itself).
+
+Do not make the user edit `setup.sh` to change model URLs. A URL is one supported source form, not the only source form. Prefer immutable revisions and verifiable manifests. A mutable branch such as `main` may be used for exploration, but must be resolved to an immutable revision and recorded before an experiment is considered reproducible.
+
+### 16.2 Model source support
+
+The artifact manager must provide a provider interface for:
+1. Hugging Face model repositories with pinned revision and standard cache/snapshot behavior.
+2. Direct HTTP(S) downloads for supported single-file or manifest-described artifacts, with resume, checksum verification, and safe extraction where applicable.
+3. Local directories, which are validated and referenced without copying unless the user requests staging.
+
+Do not assume every model format or URL is loadable by every backend. Validate the manifest, architecture, tokenizer, tensor format, quantization, and serving-engine support before downloading large files where possible, and again after download. Unknown or unsupported formats must fail with actionable diagnostics rather than being guessed.
+
+### 16.3 Artifact layout and ownership
+
+Use a configurable artifact root, defaulting to `artifacts/` under the project workspace, but allow an external path so large weights need not live on the source filesystem. A recommended layout is:
+
+```
+artifacts/
+  models/
+    <model-profile>/
+      source-manifest.json
+      model-config-and-tokenizer/
+      weights/
+      download-state/
+  profiles/
+    cpi/
+    hardware/
+  traces/
+results/
+```
+
+The model artifact manager owns model downloads, validation, atomic staging/promotion, and artifact metadata. Experiment results and generated traces are not model artifacts. Never commit model weights, credentials, private tokens, or large downloaded artifacts to Git.
+
+### 16.4 Download safety and reproducibility
+
+- Accept only explicitly configured HTTPS URLs by default. Plain HTTP requires an explicit insecure-download override.
+- Never execute downloaded code as part of setup. Model loading with remote custom code is disabled by default and requires explicit user opt-in per model profile.
+- Keep authentication tokens in environment variables or an OS credential store; configuration contains only a secret reference/name.
+- Check free disk space before download, support resumable transfers, write to a temporary staging directory, verify expected checksums/file manifests, validate the model, then atomically promote to its final artifact path.
+- Protect against path traversal and unsafe archive extraction.
+- Handle interrupted/failed downloads without presenting partial artifacts as ready.
+- Respect repository and model licenses; surface any required user acceptance and do not bypass access controls.
+- Reuse an existing artifact only when its resolved source revision and integrity metadata match the requested profile. Otherwise report the mismatch and require explicit update/replace behavior.
+- Record source URL/repository, immutable revision, resolved file manifest/checksums, download timestamp, tokenizer revision, and model profile hash. Do not log credentials or signed URL query secrets.
+
+### 16.5 Hardware fit and backend validation
+
+After artifact resolution, detect the actual model architecture and estimate memory needs using model metadata and selected precision/quantization. Validate against currently available device and host memory, reserving configurable headroom for runtime, activations, KV cache, and other processes. Estimates are advisory; perform a controlled load/fit validation before a real experiment. Do not hardcode a minimum GPU model or assume every x86-64 machine has an accelerator.
+
+The model profile must not override detected hardware facts. The user may select a smaller/larger model or precision, but the system must report incompatibility instead of silently changing model, precision, context length, or device.
+
+### 16.6 Model profile versus model artifact versus calibration profile
+
+Keep three separate identities:
+- **Model profile:** user's requested model/source/revision, tokenizer, precision/quantization, context/load options.
+- **Model artifact:** verified local files actually used.
+- **Serving calibration profile:** measured alpha/beta/gamma and relevant performance metadata for one resolved model artifact + tokenizer + precision + serving engine/version + hardware/device + transfer backend configuration.
+
+A change to any calibration-relevant identity invalidates automatic reuse of the old CPI profile. Profiles are immutable and versioned. They must be selected by exact identity match; otherwise require recalibration or an explicitly labelled synthetic/supplied profile. Never silently reuse coefficients from another model or machine.
+
+### 16.7 Simulator independence
+
+The deterministic simulator MUST NOT require model weights, a tokenizer download, an accelerator, or model-serving dependencies. It uses configurable synthetic resource profiles or imported calibration profiles. Real model artifacts are needed only for actual serving/inference and calibration experiments. Model downloads must never be triggered by `--core-only` or simulation-only setup.
+
+### 16.8 Setup and command workflow
+
+Extend setup/CLI with explicit operations such as:
+- `setup.sh --core-only`: install core/simulator only; no model download.
+- `setup.sh --serving --model-config <path>`: install selected serving extras and resolve/download the selected model.
+- `setup.sh --download-model --model-config <path>`: resolve model artifacts without implying that serving dependencies or inference are ready.
+- `run_serving.py --model-config <path>`: load the already validated model profile/artifact.
+- `validate_model.py --model-config <path>`: validate source, artifact, backend compatibility, and hardware fit.
+
+Exact CLI names may be refined, but operations must remain separate and explicit. Setup must not unexpectedly download multi-gigabyte model weights merely because a user installs the project. No model weights are downloaded without an explicit model-download or serving setup request.
